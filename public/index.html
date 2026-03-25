@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sherlock — Bitcoin Chain Analysis</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background-color: #0B0E14; }
+    .card { background-color: #151923; border-color: #2D3748; }
+    .scrollbar-thin::-webkit-scrollbar { width: 4px; height: 4px; }
+    .scrollbar-thin::-webkit-scrollbar-track { background: #151923; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: #2D3748; border-radius: 2px; }
+    .filter-btn { transition: background 0.15s, color 0.15s; }
+    .filter-btn.active { background-color: #F59E0B; color: #0B0E14; font-weight: 700; }
+  </style>
+</head>
+<body class="text-gray-100 min-h-screen font-sans">
+
+<!-- Navbar -->
+<nav class="border-b border-[#2D3748] px-6 py-3 flex items-center gap-3 sticky top-0 z-40" style="background-color:#0B0E14;">
+  <span class="text-orange-400 text-xl">🔍</span>
+  <span class="font-bold tracking-wide text-white">Sherlock</span>
+  <span class="text-[#2D3748]">|</span>
+  <span class="text-gray-400 text-sm">Bitcoin Chain Analysis</span>
+  <div class="ml-auto flex items-center gap-2">
+    <span id="status-dot" class="w-2 h-2 rounded-full bg-gray-600"></span>
+    <span id="status-text" class="text-xs text-gray-500">idle</span>
+  </div>
+</nav>
+
+<!-- Control Panel -->
+<div class="border-b border-[#2D3748] px-6 py-4" style="background-color:#151923;">
+  <p class="text-xs font-bold tracking-widest text-gray-400 uppercase mb-3">Upload Block Files</p>
+  <div class="flex flex-wrap items-center gap-4">
+    <label class="flex flex-col gap-1">
+      <span class="text-[10px] text-gray-500 uppercase tracking-widest">blk.dat</span>
+      <input id="input-blk" type="file" accept=".dat"
+        class="text-xs text-gray-300 file:mr-2 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-[#2D3748] file:text-gray-200 hover:file:bg-[#3a4a5c] cursor-pointer" />
+    </label>
+    <label class="flex flex-col gap-1">
+      <span class="text-[10px] text-gray-500 uppercase tracking-widest">rev.dat</span>
+      <input id="input-rev" type="file" accept=".dat"
+        class="text-xs text-gray-300 file:mr-2 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-[#2D3748] file:text-gray-200 hover:file:bg-[#3a4a5c] cursor-pointer" />
+    </label>
+    <label class="flex flex-col gap-1">
+      <span class="text-[10px] text-gray-500 uppercase tracking-widest">xor.dat</span>
+      <input id="input-xor" type="file" accept=".dat"
+        class="text-xs text-gray-300 file:mr-2 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-[#2D3748] file:text-gray-200 hover:file:bg-[#3a4a5c] cursor-pointer" />
+    </label>
+    <button id="load-btn" onclick="buildAnalysis()"
+      class="bg-orange-500 hover:bg-orange-400 active:bg-orange-600 text-white text-sm font-semibold px-5 py-2 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 self-end">
+      <span id="btn-icon">▶</span>
+      <span id="btn-label">Analyze</span>
+    </button>
+    <span id="file-hint" class="text-xs text-gray-600 font-mono self-end pb-2"></span>
+  </div>
+</div>
+
+<!-- Main Content -->
+<main class="max-w-7xl mx-auto px-4 py-8">
+
+  <!-- Initial state -->
+  <div id="state-initial" class="flex flex-col items-center justify-center py-32 text-center">
+    <div class="text-5xl mb-5 opacity-30">🔍</div>
+    <p class="text-gray-400 text-lg">Upload blk.dat, rev.dat, and xor.dat then click "Analyze"</p>
+    <p class="text-gray-600 text-sm mt-2">Upload raw block files to parse and analyze them on demand</p>
+  </div>
+
+  <!-- Loading state -->
+  <div id="state-loading" class="hidden flex flex-col items-center justify-center py-32 text-center">
+    <div class="w-10 h-10 border-2 border-orange-500 border-t-transparent rounded-full animate-spin mx-auto mb-5"></div>
+    <p class="text-gray-400">Loading analysis…</p>
+  </div>
+
+  <!-- Error state -->
+  <div id="state-error" class="hidden flex flex-col items-center justify-center py-32 text-center">
+    <div class="text-5xl mb-5">⚠️</div>
+    <p class="text-red-400 text-lg font-semibold">Failed to load analysis results</p>
+    <p id="error-msg" class="text-gray-500 text-sm mt-2 font-mono"></p>
+  </div>
+
+  <!-- Data state -->
+  <div id="state-data" class="hidden space-y-8">
+
+    <!-- Overview Cards -->
+    <section>
+      <p class="text-xs font-bold tracking-widest text-gray-400 uppercase mb-4">Overview</p>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div class="card border rounded-xl p-5">
+          <p class="text-xs text-gray-500 uppercase tracking-widest mb-1">Total Transactions</p>
+          <p id="ov-total" class="text-2xl font-bold font-mono text-white">—</p>
+        </div>
+        <div class="card border rounded-xl p-5">
+          <p class="text-xs text-gray-500 uppercase tracking-widest mb-1">Flagged</p>
+          <p id="ov-flagged" class="text-2xl font-bold font-mono text-orange-400">—</p>
+        </div>
+        <div class="card border rounded-xl p-5">
+          <p class="text-xs text-gray-500 uppercase tracking-widest mb-1">Block Count</p>
+          <p id="ov-blocks" class="text-2xl font-bold font-mono text-white">—</p>
+        </div>
+        <div class="card border rounded-xl p-5">
+          <p class="text-xs text-gray-500 uppercase tracking-widest mb-1">Mode</p>
+          <p id="ov-mode" class="text-2xl font-bold font-mono text-white">—</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Heuristics Used -->
+    <section>
+      <div class="card border rounded-xl p-5">
+        <p class="text-xs font-bold tracking-widest text-gray-400 uppercase mb-4">Heuristics Used</p>
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          <div>
+            <p class="text-xs font-semibold text-white uppercase tracking-wide mb-1">CIOH</p>
+            <p class="text-xs text-gray-400 leading-5">Flags transactions that combine multiple inputs as a likely shared-ownership signal.</p>
+          </div>
+          <div>
+            <p class="text-xs font-semibold text-white uppercase tracking-wide mb-1">Change Detection</p>
+            <p class="text-xs text-gray-400 leading-5">Looks for two-output transactions where one value is round and the other likely represents change.</p>
+          </div>
+          <div>
+            <p class="text-xs font-semibold text-white uppercase tracking-wide mb-1">Consolidation</p>
+            <p class="text-xs text-gray-400 leading-5">Highlights transactions that sweep many inputs into a small number of outputs.</p>
+          </div>
+          <div>
+            <p class="text-xs font-semibold text-white uppercase tracking-wide mb-1">Batch Payment</p>
+            <p class="text-xs text-gray-400 leading-5">Marks transactions where one sender appears to pay many recipients in a single transfer.</p>
+          </div>
+          <div>
+            <p class="text-xs font-semibold text-white uppercase tracking-wide mb-1">OP_RETURN</p>
+            <p class="text-xs text-gray-400 leading-5">Detects outputs that carry embedded data instead of standard spendable payment instructions.</p>
+          </div>
+          <div>
+            <p class="text-xs font-semibold text-white uppercase tracking-wide mb-1">Self Transfer</p>
+            <p class="text-xs text-gray-400 leading-5">Identifies transactions that appear to move funds within the same wallet: 1–2 spendable outputs sharing a known script type, no round-number payment signal, and no asymmetric value split.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Stats row -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <!-- Fee Rate Stats -->
+      <div class="card border rounded-xl p-5">
+        <p class="text-xs font-bold tracking-widest text-gray-400 uppercase mb-4">Fee Rate Stats (sat/vB)</p>
+        <div id="fee-table" class="space-y-0"></div>
+      </div>
+      <!-- Script Type Distribution -->
+      <div class="card border rounded-xl p-5">
+        <p class="text-xs font-bold tracking-widest text-gray-400 uppercase mb-4">Script Type Distribution</p>
+        <div class="overflow-y-auto max-h-56 scrollbar-thin">
+          <table class="text-xs w-full">
+            <tbody id="script-table"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Transaction Explorer -->
+    <section>
+      <!-- Title + block info -->
+      <div class="mb-4">
+        <div class="flex items-baseline gap-3 mb-1">
+          <p class="text-xs font-bold tracking-widest text-gray-400 uppercase">Transaction Explorer (Block 0)</p>
+          <span id="tx-showing-label" class="text-xs text-gray-600"></span>
+        </div>
+        <p id="block-info" class="text-[11px] text-gray-600 font-mono"></p>
+      </div>
+
+      <!-- Filter bar -->
+      <div class="flex flex-wrap items-center gap-2 mb-4">
+        <div class="flex flex-wrap gap-1.5">
+          <button class="filter-btn active text-xs px-3 py-1.5 rounded-lg border border-[#2D3748] text-gray-300"
+            data-filter="all" onclick="setFilter('all')">All</button>
+          <button class="filter-btn text-xs px-3 py-1.5 rounded-lg border border-[#2D3748] text-gray-300"
+            data-filter="flagged" onclick="setFilter('flagged')">Flagged</button>
+          <button class="filter-btn text-xs px-3 py-1.5 rounded-lg border border-[#2D3748] text-gray-300"
+            data-filter="simple_payment" onclick="setFilter('simple_payment')">Simple Payments</button>
+          <button class="filter-btn text-xs px-3 py-1.5 rounded-lg border border-[#2D3748] text-gray-300"
+            data-filter="consolidation" onclick="setFilter('consolidation')">Consolidations</button>
+          <button class="filter-btn text-xs px-3 py-1.5 rounded-lg border border-[#2D3748] text-gray-300"
+            data-filter="batch_payment" onclick="setFilter('batch_payment')">Batch Payments</button>
+          <button class="filter-btn text-xs px-3 py-1.5 rounded-lg border border-[#2D3748] text-gray-300"
+            data-filter="self_transfer" onclick="setFilter('self_transfer')">Self Transfers</button>
+          <button class="filter-btn text-xs px-3 py-1.5 rounded-lg border border-[#2D3748] text-gray-300"
+            data-filter="unknown" onclick="setFilter('unknown')">Unknown</button>
+        </div>
+        <input id="search-box" type="text" placeholder="Search txid…"
+          oninput="onSearch()"
+          class="ml-auto bg-[#0B0E14] border border-[#2D3748] text-gray-200 text-xs rounded-lg px-3 py-1.5 focus:outline-none focus:border-orange-500 w-48 font-mono placeholder-gray-600" />
+      </div>
+
+      <!-- Grid -->
+      <div id="tx-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 mb-4"></div>
+
+      <!-- Pagination -->
+      <div id="pagination" class="hidden flex items-center justify-center gap-3">
+        <button onclick="changePage(-1)"
+          class="px-4 py-1.5 text-xs rounded-lg border border-[#2D3748] text-gray-300 hover:border-gray-500 hover:text-white transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+          id="prev-btn">← Previous</button>
+        <span id="page-label" class="text-xs text-gray-500 font-mono"></span>
+        <button onclick="changePage(1)"
+          class="px-4 py-1.5 text-xs rounded-lg border border-[#2D3748] text-gray-300 hover:border-gray-500 hover:text-white transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+          id="next-btn">Next →</button>
+      </div>
+    </section>
+
+  </div>
+</main>
+
+<!-- Modal -->
+<div id="modal-overlay" class="fixed inset-0 bg-black/75 hidden z-50 flex items-start justify-center p-4 pt-16 overflow-y-auto" onclick="if(event.target===this)closeModal()">
+  <div class="card border border-[#2D3748] rounded-2xl max-w-xl w-full p-6 relative shadow-2xl">
+    <button onclick="closeModal()" class="absolute top-4 right-5 text-gray-500 hover:text-white text-xl leading-none">&times;</button>
+    <div id="modal-body"></div>
+  </div>
+</div>
+
+<script>
+// ── Design tokens ─────────────────────────────────────────────────────────────
+const BADGE = {
+  simple_payment: 'bg-slate-800 text-slate-300 border border-slate-700',
+  consolidation:  'bg-emerald-900/50 text-emerald-400 border border-emerald-800',
+  batch_payment:  'bg-purple-900/50 text-purple-400 border border-purple-800',
+  self_transfer:  'bg-teal-900/50 text-teal-400 border border-teal-800',
+  unknown:        'bg-amber-900/50 text-amber-400 border border-amber-800',
+};
+const HEURISTIC_KEYS   = ['cioh','change_detection','consolidation','batch_payment','op_return','self_transfer'];
+const HEURISTIC_LABELS = {
+  cioh:             'CIOH',
+  change_detection: 'Change Detection',
+  consolidation:    'Consolidation',
+  batch_payment:    'Batch Payment',
+  op_return:        'OP_RETURN',
+  self_transfer:    'Self Transfer',
+};
+const PAGE_SIZE = 50;
+
+function badge(cls) {
+  const c = BADGE[cls] || BADGE.unknown;
+  return `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${c}">${cls}</span>`;
+}
+
+// A transaction is flagged if ANY heuristic reports detected === true.
+// Uses Object.values() so this stays aligned with whatever heuristics the
+// backend emits — no hardcoded key list needed here.
+function isFlagged(tx) {
+  return Object.values(tx.heuristics || {}).some(h => h?.detected === true);
+}
+
+// ── State ──────────────────────────────────────────────────────────────────────
+let allTxs      = [];   // full blocks[0].transactions
+let filteredTxs = [];   // after filter + search
+let currentPage = 0;
+let activeFilter = 'all';
+let searchQuery  = '';
+
+// ── UI helpers ─────────────────────────────────────────────────────────────────
+function showState(name) {
+  ['initial','loading','error','data'].forEach(s => {
+    document.getElementById('state-'+s).classList.toggle('hidden', s !== name);
+  });
+}
+
+function setStatus(color, text) {
+  document.getElementById('status-dot').className   = `w-2 h-2 rounded-full ${color}`;
+  document.getElementById('status-text').textContent = text;
+}
+
+function feeVal(v) {
+  return (v == null) ? '—' : Number(v).toFixed(4) + ' sat/vB';
+}
+
+function feeRow(label, val) {
+  return `<div class="flex justify-between text-xs py-2 border-t border-[#2D3748] first:border-0">
+    <span class="text-gray-400">${label}</span>
+    <span class="font-mono text-white">${feeVal(val)}</span>
+  </div>`;
+}
+
+// ── Upload & analyze ───────────────────────────────────────────────────────────
+async function buildAnalysis() {
+  const blkFile = document.getElementById('input-blk').files[0];
+  const revFile = document.getElementById('input-rev').files[0];
+  const xorFile = document.getElementById('input-xor').files[0];
+
+  if (!blkFile || !revFile || !xorFile) {
+    document.getElementById('error-msg').textContent = 'Please select blk.dat, rev.dat, and xor.dat before analyzing.';
+    showState('error');
+    setStatus('bg-red-500', 'error');
+    return;
+  }
+
+  const btn   = document.getElementById('load-btn');
+  const icon  = document.getElementById('btn-icon');
+  const label = document.getElementById('btn-label');
+
+  btn.disabled      = true;
+  icon.textContent  = '⏳';
+  label.textContent = 'Analyzing…';
+  showState('loading');
+  setStatus('bg-yellow-400 animate-pulse', 'analyzing');
+
+  const form = new FormData();
+  form.append('blk', blkFile);
+  form.append('rev', revFile);
+  form.append('xor', xorFile);
+
+  let data;
+  try {
+    const res = await fetch('/api/analyze', { method: 'POST', body: form });
+    data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data?.error?.message || `HTTP ${res.status}`);
+    }
+  } catch (e) {
+    document.getElementById('error-msg').textContent = e.message;
+    showState('error');
+    setStatus('bg-red-500', 'error');
+    btn.disabled      = false;
+    icon.textContent  = '▶';
+    label.textContent = 'Analyze';
+    return;
+  }
+
+  renderDashboard(data);
+
+  btn.disabled      = false;
+  icon.textContent  = '▶';
+  label.textContent = 'Analyze';
+  document.getElementById('file-hint').textContent = blkFile.name;
+  setStatus('bg-emerald-400', 'done');
+}
+
+function renderDashboard(data) {
+  const sum    = data.analysis_summary || {};
+  const fees   = sum.fee_rate_stats    || {};
+  const script = sum.script_type_distribution || {};
+  const block0 = (data.blocks || [])[0] || {};
+
+  // Overview
+  document.getElementById('ov-total').textContent   = (sum.total_transactions_analyzed || 0).toLocaleString();
+  document.getElementById('ov-flagged').textContent  = (sum.flagged_transactions        || 0).toLocaleString();
+  document.getElementById('ov-blocks').textContent   = (data.block_count               || 0).toLocaleString();
+  document.getElementById('ov-mode').textContent     = data.mode || '—';
+
+  // Fee Rate
+  document.getElementById('fee-table').innerHTML =
+    feeRow('Min',    fees.min_sat_vb)    +
+    feeRow('Median', fees.median_sat_vb) +
+    feeRow('Mean',   fees.mean_sat_vb)   +
+    feeRow('Max',    fees.max_sat_vb);
+
+  // Script type distribution
+  const tbody   = document.getElementById('script-table');
+  const entries = Object.entries(script).sort((a,b) => b[1]-a[1]);
+  tbody.innerHTML = entries.length === 0
+    ? '<tr><td class="text-gray-600 py-2">No data</td></tr>'
+    : entries.map(([k,v]) => `
+        <tr class="border-t border-[#2D3748] first:border-0">
+          <td class="py-1.5 pr-3 text-gray-300 font-mono">${k}</td>
+          <td class="py-1.5 text-right text-white font-mono">${v.toLocaleString()}</td>
+        </tr>`).join('');
+
+  // Block header info
+  const bh = block0.block_height != null ? block0.block_height : '—';
+  const bHash = block0.block_hash ? block0.block_hash.slice(0,20) + '…' : '—';
+  document.getElementById('block-info').textContent =
+    `Block Height: ${bh}  |  Hash: ${bHash}`;
+
+  // Reset explorer state and load transactions
+  allTxs       = block0.transactions || [];
+  activeFilter = 'all';
+  searchQuery  = '';
+  currentPage  = 0;
+  document.getElementById('search-box').value = '';
+  setFilterButtons('all');
+  applyFilters();
+
+  showState('data');
+}
+
+// ── Filter + search + pagination ───────────────────────────────────────────────
+function setFilter(f) {
+  activeFilter = f;
+  currentPage  = 0;
+  setFilterButtons(f);
+  applyFilters();
+}
+
+function onSearch() {
+  searchQuery = document.getElementById('search-box').value.trim().toLowerCase();
+  currentPage = 0;
+  applyFilters();
+}
+
+function setFilterButtons(active) {
+  document.querySelectorAll('.filter-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.filter === active);
+  });
+}
+
+function applyFilters() {
+  let txs = allTxs;
+
+  if (activeFilter === 'flagged') {
+    txs = txs.filter(isFlagged);
+  } else if (activeFilter !== 'all') {
+    txs = txs.filter(tx => tx.classification === activeFilter);
+  }
+
+  if (searchQuery) {
+    txs = txs.filter(tx => (tx.txid || '').toLowerCase().includes(searchQuery));
+  }
+
+  filteredTxs = txs;
+  renderPage();
+}
+
+function changePage(delta) {
+  const totalPages = Math.max(1, Math.ceil(filteredTxs.length / PAGE_SIZE));
+  currentPage = Math.max(0, Math.min(currentPage + delta, totalPages - 1));
+  renderPage();
+  // Scroll to explorer
+  document.getElementById('tx-grid').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function renderPage() {
+  const total      = filteredTxs.length;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const start      = currentPage * PAGE_SIZE;
+  const pageTxs    = filteredTxs.slice(start, start + PAGE_SIZE);
+
+  // Showing label
+  document.getElementById('tx-showing-label').textContent =
+    `Showing ${total.toLocaleString()} / ${allTxs.length.toLocaleString()} txs`;
+
+  // Transaction cards — store global index for modal
+  document.getElementById('tx-grid').innerHTML = pageTxs.map((tx) => {
+    const globalIdx = allTxs.indexOf(tx);
+    const h = tx.heuristics || {};
+    const activeTags = HEURISTIC_KEYS
+      .filter(k => h[k]?.detected)
+      .map(k => `<span class="text-[9px] px-1.5 py-0.5 rounded bg-red-900/50 text-red-300 border border-red-800/40">${HEURISTIC_LABELS[k]}</span>`)
+      .join('');
+    const short = tx.txid ? tx.txid.slice(0,14)+'…' : '—';
+    return `
+      <div onclick="openModal(${globalIdx})"
+           class="card border border-[#2D3748] rounded-xl p-3.5 cursor-pointer
+                  hover:-translate-y-1 hover:border-gray-500 hover:bg-[#1c2333]
+                  transition-all group">
+        <p class="text-[10px] text-gray-500 font-mono truncate mb-2 group-hover:text-gray-400">${short}</p>
+        ${badge(tx.classification)}
+        ${activeTags ? `<div class="mt-2 flex flex-wrap gap-1">${activeTags}</div>` : ''}
+      </div>`;
+  }).join('');
+
+  // Pagination controls
+  const pg = document.getElementById('pagination');
+  if (totalPages <= 1) {
+    pg.classList.add('hidden');
+  } else {
+    pg.classList.remove('hidden');
+    document.getElementById('page-label').textContent =
+      `Page ${currentPage + 1} of ${totalPages}`;
+    document.getElementById('prev-btn').disabled = currentPage === 0;
+    document.getElementById('next-btn').disabled = currentPage >= totalPages - 1;
+  }
+}
+
+// ── Modal ──────────────────────────────────────────────────────────────────────
+function openModal(idx) {
+  const tx = allTxs[idx];
+  if (!tx) return;
+  const h = tx.heuristics || {};
+
+  const rows = HEURISTIC_KEYS.map(k => {
+    const r = h[k] || {};
+    const detected = r.detected;
+    let extra = '';
+    if (k === 'change_detection' && detected) {
+      const parts = [];
+      if (r.likely_change_index != null) parts.push(`index ${r.likely_change_index}`);
+      if (r.method)                       parts.push(r.method);
+      if (r.confidence)                   parts.push(`${r.confidence} confidence`);
+      if (parts.length) extra = `<br><span class="text-[9px] text-gray-500 font-normal">${parts.join(' · ')}</span>`;
+    }
+    return `<tr class="border-t border-[#2D3748]">
+      <td class="py-2 pr-4 text-gray-400 text-xs">${HEURISTIC_LABELS[k]}</td>
+      <td class="py-2 text-xs font-semibold ${detected ? 'text-emerald-400' : 'text-gray-600'}">
+        ${detected ? '✔ detected' : '✖ not detected'}${extra}
+      </td>
+    </tr>`;
+  }).join('');
+
+  document.getElementById('modal-body').innerHTML = `
+    <div class="mb-4">
+      <p class="text-[10px] text-gray-500 uppercase tracking-widest mb-1">Transaction ID</p>
+      <p class="text-xs font-mono text-white break-all">${tx.txid || '—'}</p>
+    </div>
+    <div class="mb-5">
+      <p class="text-[10px] text-gray-500 uppercase tracking-widest mb-1">Classification</p>
+      ${badge(tx.classification)}
+    </div>
+    <p class="text-[10px] font-bold tracking-widest text-gray-400 uppercase mb-3">Heuristic Results</p>
+    <table class="w-full">
+      <thead>
+        <tr class="text-[10px] text-gray-600 uppercase tracking-wider">
+          <th class="text-left pb-2 pr-4">Heuristic</th>
+          <th class="text-left pb-2">Result</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+
+  document.getElementById('modal-overlay').classList.remove('hidden');
+}
+
+function closeModal() {
+  document.getElementById('modal-overlay').classList.add('hidden');
+}
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+// ── Boot ───────────────────────────────────────────────────────────────────────
+// No discovery needed — files are uploaded directly.
+</script>
+</body>
+</html>
+
